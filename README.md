@@ -5,7 +5,7 @@ Real-time Three.js `0.170.0` WebGL2 scene featuring a Draco-optimized Koenigsegg
 ## Highlights
 - **Optimized 3D Assets:**
   - `assets/models/jesko_opt.glb` (`5.35 MB`, Draco level 6) — clearcoat GT Silver Metallic paint with procedural micro-flake normal map, dark liquid chrome trim, smoked glass, ruby crimson taillights.
-  - `assets/models/garage_opt.glb` (`4.93 MB`, merged into **10 meshes / draw calls** from 141) — concrete walls/pillars/beams with meter-scale box UVs, flat matte ceiling, `P4` signage, `EXIT` signs, shutters, red tunnel signals, fluorescent tubes, bollards.
+  - `assets/models/garage_opt.glb` (`2.49 MB`, merged into **10 meshes / draw calls** from 141, 1K wall textures) — concrete walls/pillars/beams with meter-scale box UVs, flat matte ceiling, `P4` signage, `EXIT` signs, shutters, red tunnel signals, fluorescent tubes, bollards.
 - **Anti-Aliasing & Film Finish:** `4× MSAA` `HalfFloatType` render target → half-res `UnrealBloomPass` → `AgXToneMapping` → `SMAAPass` → subtle luminance-weighted anti-banding micro-grain `ShaderPass`.
 - **Efficiency:** Half-resolution bloom, static world matrices (`matrixAutoUpdate = false`), capped anisotropy (`<= 8`), and dirty-flag rendering (`0%` GPU idle, smooth 60fps when moving).
 - **Offline Ready:** Self-hosted Three.js modules and Draco WASM decoder under `vendor/three/`.
