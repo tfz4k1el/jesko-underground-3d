@@ -2,9 +2,8 @@
   --bg: #070807;
   --fg: rgba(235, 234, 226, 0.92);
   --fg-muted: rgba(214, 214, 204, 0.54);
-  --fg-faint: rgba(214, 214, 204, 0.28);
-  --rule: rgba(226, 224, 212, 0.16);
-  --accent-on: #f2f1e8;
+  --fg-faint: rgba(214, 214, 204, 0.34);
+  --rule: rgba(226, 224, 212, 0.14);
 }
 
 *, *::before, *::after {
@@ -33,7 +32,6 @@ body {
   -webkit-user-select: none;
 }
 
-/* Smooth long scroll runway for weighty cinematic 360° orbit */
 .scroll-track {
   position: relative;
   width: 100%;
@@ -69,7 +67,7 @@ body {
   object-fit: cover;
   object-position: center 54%;
   z-index: 2;
-  transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
 
@@ -115,17 +113,9 @@ body {
   color: var(--fg);
 }
 
-.brand-sub {
-  margin-top: 7px;
-  font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace;
-  font-size: 9px;
-  letter-spacing: 0.24em;
-  color: var(--fg-muted);
-}
-
-/* Small refined text button on top right */
+/* Bare minimal top-right text toggle (no dot, no underline, no border) */
 .hud-tr {
-  top: clamp(20px, 3.2vh, 34px);
+  top: clamp(22px, 3.4vh, 36px);
   right: clamp(22px, 3.2vw, 44px);
   pointer-events: auto;
 }
@@ -134,62 +124,34 @@ body {
   appearance: none;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid rgba(235, 234, 226, 0.26);
-  padding: 6px 2px 7px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  padding: 2px 0;
   color: var(--fg);
   font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace;
   font-size: 10px;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.24em;
   text-transform: uppercase;
   cursor: pointer;
+  opacity: 0.78;
   text-shadow: inherit;
-  transition: color 0.28s ease, border-color 0.28s ease;
+  transition: opacity 0.2s ease, color 0.2s ease;
 }
 
 .lights-btn:hover {
-  border-bottom-color: rgba(235, 234, 226, 0.78);
+  opacity: 1;
 }
 
 .lights-btn:focus-visible {
-  outline: 1px solid rgba(235, 234, 226, 0.5);
+  outline: 1px solid rgba(235, 234, 226, 0.45);
   outline-offset: 6px;
 }
 
-.lights-label {
+.lights-btn[aria-pressed="false"] {
   color: var(--fg-muted);
-  transition: color 0.28s ease;
+  opacity: 0.6;
 }
 
-.lights-btn:hover .lights-label {
-  color: var(--fg);
-}
-
-.lights-state {
-  min-width: 24px;
-  text-align: right;
-  font-weight: 700;
-  color: var(--fg);
-}
-
-.lights-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent-on);
-  box-shadow: 0 0 8px rgba(242, 241, 232, 0.75);
-  transition: background 0.3s ease, box-shadow 0.3s ease;
-}
-
-.lights-btn[aria-pressed="false"] .lights-state {
-  color: rgba(226, 224, 214, 0.48);
-}
-
-.lights-btn[aria-pressed="false"] .lights-dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px rgba(214, 214, 204, 0.45);
+.lights-btn[aria-pressed="false"]:hover {
+  opacity: 0.92;
 }
 
 .hud-bl {
@@ -216,7 +178,7 @@ body {
 }
 
 .angle-sep {
-  color: rgba(226, 224, 214, 0.48);
+  color: var(--fg-faint);
   font-size: 10px;
 }
 
@@ -261,24 +223,144 @@ body {
   50%      { opacity: 0.9;  transform: scaleY(1);    transform-origin: top; }
 }
 
+/* Bottom-right minimal hamburger button */
 .hud-br {
-  bottom: clamp(22px, 3.4vh, 36px);
+  bottom: clamp(20px, 3.2vh, 34px);
   right: clamp(22px, 3.2vw, 44px);
   display: flex;
   align-items: center;
   gap: 14px;
-  font-size: 8.5px;
-  letter-spacing: 0.14em;
-  color: rgba(226, 224, 214, 0.48);
-  text-transform: none;
+  pointer-events: auto;
 }
 
 .loader-status {
   font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--fg-muted);
+  pointer-events: none;
   transition: opacity 0.45s ease;
+}
+
+.menu-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  width: 22px;
+  height: 16px;
+  padding: 0;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 0.2s ease;
+}
+
+.menu-btn:hover,
+.menu-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.menu-btn:focus-visible {
+  outline: 1px solid rgba(235, 234, 226, 0.45);
+  outline-offset: 6px;
+}
+
+.menu-btn span {
+  display: block;
+  width: 100%;
+  height: 1.5px;
+  flex-shrink: 0;
+  background: var(--fg);
+  box-shadow: 0 1px 6px rgba(7, 8, 7, 0.9);
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+
+.menu-btn[aria-expanded="true"] span:nth-child(1) {
+  transform: translateY(7.25px) rotate(45deg);
+}
+
+.menu-btn[aria-expanded="true"] span:nth-child(2) {
+  opacity: 0;
+}
+
+.menu-btn[aria-expanded="true"] span:nth-child(3) {
+  transform: translateY(-7.25px) rotate(-45deg);
+}
+
+/* Controls & credit popover above bottom-right hamburger */
+.controls-drawer {
+  position: fixed;
+  z-index: 20;
+  bottom: clamp(56px, 8vh, 72px);
+  right: clamp(22px, 3.2vw, 44px);
+  width: min(296px, calc(100vw - 44px));
+  padding: 18px 20px;
+  background: rgba(10, 11, 9, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(235, 234, 226, 0.14);
+  font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace;
+  color: var(--fg);
+}
+
+.drawer-title {
+  font-size: 9px;
+  letter-spacing: 0.26em;
+  color: var(--fg-muted);
+  margin-bottom: 12px;
+}
+
+.drawer-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+}
+
+.drawer-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.key-hint {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.drawer-list li span:last-child {
+  color: var(--fg-muted);
+  font-size: 9px;
+  letter-spacing: 0.2em;
+}
+
+.drawer-divider {
+  height: 1px;
+  background: var(--rule);
+  margin: 14px 0 12px;
+}
+
+.drawer-link {
+  display: block;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: rgba(235, 234, 226, 0.78);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.drawer-link:hover {
+  color: var(--fg);
+  text-decoration: underline;
 }
 
 .progress-rail {
@@ -304,7 +386,6 @@ body.lights-off .progress-fill {
 }
 
 @media (max-width: 680px) {
-  .credit-text { display: none; }
   .hud-bc { bottom: 58px; }
 }
 

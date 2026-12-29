@@ -14,6 +14,8 @@ const canvas = document.getElementById("sceneCanvas");
 const heroPoster = document.getElementById("heroPoster");
 const lightsToggle = document.getElementById("lightsToggle");
 const lightsState = document.getElementById("lightsState");
+const menuToggle = document.getElementById("menuToggle");
+const controlsDrawer = document.getElementById("controlsDrawer");
 const angleReadout = document.getElementById("angleReadout");
 const elevReadout = document.getElementById("elevReadout");
 const viewLabel = document.getElementById("viewLabel");
@@ -22,11 +24,11 @@ const loaderStatus = document.getElementById("loaderStatus");
 const progressFill = document.getElementById("progressFill");
 
 // ---------------------------------------------------------------------------
-// Renderer + AgX Tone Mapping (matches Blender 4.5 Cycles look natively)
+// Renderer + AgX Tone Mapping
 // ---------------------------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: false, // MSAA + SMAA handled cleanly in EffectComposer
+  antialias: false, // 4× MSAA + SMAA in EffectComposer
   powerPreference: "high-performance",
   alpha: false,
   stencil: false,
@@ -38,22 +40,24 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = 0.98;
-renderer.shadowMap.enabled = false; // Static shadows & AO baked directly from Cycles
+renderer.shadowMap.enabled = false;
 const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x070807);
 scene.fog = new THREE.FogExp2(0x090a08, 0.017);
 
-// Exact Cam_02_r32_hero_front34 converted from Blender Z-up -> Three.js Y-up
+// Exact Cam_02_r32_hero_front34 converted Blender Z-up -> Three.js Y-up
 const ORBIT_TARGET = new THREE.Vector3(0.0, 0.64, 0.0);
 const START_X = 4.9;
 const START_Z = -6.2;
-const ORBIT_RADIUS = Math.hypot(START_X, START_Z); // 7.903 m (clear of bollards & pillars)
+const BASE_RADIUS = Math.hypot(START_X, START_Z); // 7.903 m
+const MIN_RADIUS = 3.2;  // tight close-up zoom (Z)
+const MAX_RADIUS = 9.8;  // wide garage zoom out (C)
 const START_AZIMUTH = Math.atan2(START_Z, START_X);
 const BASE_CAM_Y = 0.56;
-const MIN_CAM_Y = 0.22;  // ultra-low ground-skimming angle
-const MAX_CAM_Y = 3.18;  // high overhead angle safely below ceiling beams
+const MIN_CAM_Y = 0.22;
+const MAX_CAM_Y = 3.18;
 
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 110);
 function computeFovForAspect(aspect) {
@@ -67,8 +71,8 @@ camera.lookAt(ORBIT_TARGET);
 camera.updateProjectionMatrix();
 
 // ---------------------------------------------------------------------------
-// Post-Processing: 4× MSAA HalfFloat -> Half-Res Bloom -> AgX Output -> SMAA -> Micro-Grain
-// Fixes jagged diagonal car creases, wing struts, bay lines & specular shimmer!
+// Post-Processing: 4× MSAA -> Half-Res Bloom -> AgX Output -> SMAA -> Micro-Grain
+// Real geometry bloom replaces clipping lens billboards completely!
 // ---------------------------------------------------------------------------
 const composerTarget = new THREE.WebGLRenderTarget(
   Math.round(window.innerWidth * dpr),
@@ -78,12 +82,11 @@ const composerTarget = new THREE.WebGLRenderTarget(
 const composer = new EffectComposer(renderer, composerTarget);
 const renderPass = new RenderPass(scene, camera);
 
-// Half-resolution bloom = 4× faster GPU cost + smoother cinematic halation
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(Math.max(1, window.innerWidth >> 1), Math.max(1, window.innerHeight >> 1)),
-  0.14,
-  0.34,
-  1.42
+  0.22, // silky real optical halo on exact headlight & taillight mesh edges
+  0.40,
+  1.05
 );
 const outputPass = new OutputPass();
 const smaaPass = new SMAAPass(
@@ -91,11 +94,10 @@ const smaaPass = new SMAAPass(
   Math.round(window.innerHeight * dpr)
 );
 
-// Subtle display-space filmic split + micro-grain to eliminate 8-bit dark concrete banding
 const FilmFinishShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uStrength: { value: 0.018 },
+    uStrength: { value: 0.016 },
     uSeed: { value: 1.0 },
   },
   vertexShader: `
@@ -119,9 +121,7 @@ const FilmFinishShader = {
       vec4 c = texture2D(tDiffuse, vUv);
       vec3 col = c.rgb;
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
-      // Whisper-light warm-olive analog toe matching GT3 RS garage reference
       col = mix(col + vec3(0.004, 0.006, 0.002), col, smoothstep(0.0, 0.35, luma));
-      // Anti-banding luminance-weighted micro-grain (stronger in deep shadows)
       float g = (hash(gl_FragCoord.xy + uSeed) - 0.5) * uStrength * (1.15 - 0.65 * luma);
       col = clamp(col + g, 0.0, 1.0);
       gl_FragColor = vec4(col, 1.0);
@@ -137,7 +137,7 @@ composer.addPass(smaaPass);
 composer.addPass(filmPass);
 
 // ---------------------------------------------------------------------------
-// Subtle Procedural Metallic Flake Normal Map (anti-aliased gentle strength)
+// Procedural Soft Textures (guaranteed 0-alpha falloff on ALL 4 borders!)
 // ---------------------------------------------------------------------------
 function makeMicroFlakeNormal(size = 256) {
   const c = document.createElement("canvas");
@@ -160,129 +160,179 @@ function makeMicroFlakeNormal(size = 256) {
   return tex;
 }
 
+function makeSoftBeamTex(size = 256) {
+  // Smooth forward headlight cone fading cleanly to 0 on all 4 edges (zero hard cutoff!)
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d");
+  const img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    const v = y / (size - 1); // 0 (car nose) -> 1 (far forward)
+    const fwd = Math.min(1, v / 0.16) * Math.exp(-v * 2.4) * Math.pow(1 - v, 1.3);
+    const halfW = 0.09 + 0.72 * Math.pow(v, 0.85);
+    for (let x = 0; x < size; x++) {
+      const u = (x / (size - 1) - 0.5) * 2.0;
+      const lat = Math.exp(-Math.pow(u / halfW, 2) * 2.8) * Math.pow(Math.max(0, 1 - Math.abs(u)), 0.7);
+      const val = Math.max(0, Math.min(1, fwd * lat * 1.45));
+      const idx = (y * size + x) * 4;
+      img.data[idx]     = Math.round(val * 218);
+      img.data[idx + 1] = Math.round(val * 236);
+      img.data[idx + 2] = Math.round(val * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false; // y=0 (origin) sits at +Z edge under nose -> fades toward -Z
+  t.anisotropy = maxAniso;
+  return t;
+}
+
+function makeSoftRedSpillTex(size = 256) {
+  // Pure linear-safe crimson ellipse fading smoothly to EXACT 0 on ALL 4 borders!
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d");
+  const img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    const v = y / (size - 1); // 0 (bumper) -> 1 (far back)
+    const envY = Math.sin(Math.PI * Math.pow(v, 0.58)); // exact 0 at v=0 and v=1!
+    for (let x = 0; x < size; x++) {
+      const u = (x / (size - 1) - 0.5) * 2.0;
+      const edgeX = Math.max(0, 1 - u * u);
+      const d = u * u * 1.6 + Math.pow((v - 0.28) * 1.45, 2);
+      const val = Math.max(0, Math.min(1, Math.exp(-d * 3.0) * envY * edgeX * 1.35));
+      const idx = (y * size + x) * 4;
+      img.data[idx]     = Math.round(val * 235);
+      img.data[idx + 1] = 0; // pure crimson red (zero orange/salmon tint!)
+      img.data[idx + 2] = 0;
+      img.data[idx + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = true; // v=1 (y=0 bumper side) sits at -Z under rear bumper -> fades toward +Z
+  return t;
+}
+
 // ---------------------------------------------------------------------------
-// Garage Ambient Lights (tuned to moody Cycles 02_r32_hero_front34_raw)
+// Garage Ambient Lights (calm, moody Cycles balance)
 // ---------------------------------------------------------------------------
-scene.add(new THREE.HemisphereLight(0x8c9284, 0x131511, 0.14));
+scene.add(new THREE.HemisphereLight(0x888d80, 0x121410, 0.12));
 
 const tubeColor = 0xffeed0;
 [
-  [2.1, 3.05, -1.8, 18],
-  [2.1, 3.05,  0.8, 15],
-  [2.1, 3.05, -7.0, 11],
-  [2.1, 3.05,  5.5, 11],
+  [2.1, 3.05, -1.8, 10],
+  [2.1, 3.05,  0.8,  8],
+  [2.1, 3.05, -7.0,  5],
+  [2.1, 3.05,  5.5,  5],
 ].forEach(([x, y, z, intensity]) => {
-  const pl = new THREE.PointLight(tubeColor, intensity, 18, 2.0);
+  const pl = new THREE.PointLight(tubeColor, intensity, 16, 2.0);
   pl.position.set(x, y, z);
   pl.matrixAutoUpdate = false;
   pl.updateMatrix();
   scene.add(pl);
 });
 
-const fillRear = new THREE.PointLight(0xf6f2e2, 6.2, 12, 2.0);
+const fillRear = new THREE.PointLight(0xf6f2e2, 3.6, 11, 2.0);
 fillRear.position.set(-3.2, 0.85, 5.4);
 fillRear.matrixAutoUpdate = false;
 fillRear.updateMatrix();
 scene.add(fillRear);
 
-const fillP4 = new THREE.PointLight(0xfff0d4, 10.5, 15, 1.9);
+const fillP4 = new THREE.PointLight(0xfff0d4, 7.5, 14, 1.9);
 fillP4.position.set(5.2, 2.3, -4.2);
 fillP4.matrixAutoUpdate = false;
 fillP4.updateMatrix();
 scene.add(fillP4);
 
-const fillWheel = new THREE.PointLight(0xf4efe0, 3.0, 8, 2.0);
+const fillWheel = new THREE.PointLight(0xf4efe0, 2.0, 7.5, 2.0);
 fillWheel.position.set(4.1, 0.6, -1.5);
 fillWheel.matrixAutoUpdate = false;
 fillWheel.updateMatrix();
 scene.add(fillWheel);
 
 // ---------------------------------------------------------------------------
-// Live Dynamic Car Lights (toggled smoothly with LIGHTS ON/OFF)
+// Live Dynamic Car Lights (zero clipping sprites; clean mesh bloom + smooth pools)
 // ---------------------------------------------------------------------------
 const carLightMats = { drl: [], taillight: [] };
 
-const hlLeft = new THREE.SpotLight(0xeef6ff, 36, 22, 0.48, 0.78, 1.85);
-hlLeft.position.set(-0.68, 0.56, -2.18);
-hlLeft.target.position.set(-1.25, 0.0, -10.5);
+const hlLeft = new THREE.SpotLight(0xeef6ff, 44, 24, 0.44, 0.78, 1.85);
+hlLeft.position.set(-0.68, 0.56, -2.14);
+hlLeft.target.position.set(-1.12, 0.0, -11.5);
 hlLeft.matrixAutoUpdate = false; hlLeft.updateMatrix();
 hlLeft.target.matrixAutoUpdate = false; hlLeft.target.updateMatrix();
 scene.add(hlLeft, hlLeft.target);
 
-const hlRight = new THREE.SpotLight(0xeef6ff, 36, 22, 0.48, 0.78, 1.85);
-hlRight.position.set(0.68, 0.56, -2.18);
-hlRight.target.position.set(1.25, 0.0, -10.5);
+const hlRight = new THREE.SpotLight(0xeef6ff, 44, 24, 0.44, 0.78, 1.85);
+hlRight.position.set(0.68, 0.56, -2.14);
+hlRight.target.position.set(1.12, 0.0, -11.5);
 hlRight.matrixAutoUpdate = false; hlRight.updateMatrix();
 hlRight.target.matrixAutoUpdate = false; hlRight.target.updateMatrix();
 scene.add(hlRight, hlRight.target);
 
-// Tight low rear crimson fill behind diffuser -> zero bleed inside cockpit
-const tailPt = new THREE.PointLight(0xff1206, 0.85, 2.5, 2.2);
-tailPt.position.set(0.0, 0.30, 3.08);
+// Tight pure-red rear diffuser bounce (zero bleed into cockpit)
+const tailPt = new THREE.PointLight(0xff0000, 0.72, 2.5, 2.2);
+tailPt.position.set(0.0, 0.34, 2.95);
 tailPt.matrixAutoUpdate = false;
 tailPt.updateMatrix();
 scene.add(tailPt);
 
 const beamMatList = [];
-const texLoader = new THREE.TextureLoader();
-
-const beamTex = texLoader.load("assets/env/beam_headlight.png");
-beamTex.colorSpace = THREE.SRGBColorSpace;
-beamTex.flipY = false;
-beamTex.anisotropy = maxAniso;
+const beamTex = makeSoftBeamTex(256);
 for (const side of [-1, 1]) {
   const mat = new THREE.MeshBasicMaterial({
     map: beamTex,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.40,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: true,
-    color: 0xcfe4ff,
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 10.6), mat);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 11.4), mat);
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(side * 0.72, 0.008, -7.05);
+  mesh.position.set(side * 0.68, 0.008, -7.55);
   mesh.renderOrder = 3;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
   scene.add(mesh);
-  beamMatList.push({ mat, baseOpacity: 0.34 });
+  beamMatList.push({ mat, baseOpacity: 0.40 });
 }
 
-const tailTex = texLoader.load("assets/env/spill_taillight.png");
-tailTex.colorSpace = THREE.SRGBColorSpace;
-const tailSpillMat = new THREE.MeshBasicMaterial({
-  map: tailTex,
-  transparent: true,
-  opacity: 0.44,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  toneMapped: true,
-});
-const tailSpillMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 3.0), tailSpillMat);
-tailSpillMesh.rotation.x = -Math.PI / 2;
-tailSpillMesh.position.set(0.0, 0.007, 3.15);
-tailSpillMesh.renderOrder = 3;
-tailSpillMesh.matrixAutoUpdate = false;
-tailSpillMesh.updateMatrix();
-scene.add(tailSpillMesh);
-beamMatList.push({ mat: tailSpillMat, baseOpacity: 0.44 });
+const tailTex = makeSoftRedSpillTex(256);
+for (const side of [-1, 1]) {
+  const tailSpillMat = new THREE.MeshBasicMaterial({
+    map: tailTex,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false, // keeps exact pure crimson red on the concrete floor!
+  });
+  const tailSpillMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), tailSpillMat);
+  tailSpillMesh.rotation.x = -Math.PI / 2;
+  tailSpillMesh.position.set(side * 0.68, 0.007, 2.86);
+  tailSpillMesh.renderOrder = 3;
+  tailSpillMesh.matrixAutoUpdate = false;
+  tailSpillMesh.updateMatrix();
+  scene.add(tailSpillMesh);
+  beamMatList.push({ mat: tailSpillMat, baseOpacity: 0.42 });
+}
 
 // ---------------------------------------------------------------------------
-// Dirty-flag render helper (0% GPU idle, locked 60fps while moving!)
+// Dirty-flag render helper (0% GPU idle, 60fps while moving)
 // ---------------------------------------------------------------------------
 let dirtyFrames = 8;
 const markDirty = (count = 3) => { if (count > dirtyFrames) dirtyFrames = count; };
 
-// ---------------------------------------------------------------------------
-// Load Assets: Cycles HDR Env, Lightmapped Cracked Floor, Merged Garage, Jesko
-// ---------------------------------------------------------------------------
 const rgbeLoader = new RGBELoader();
 const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath("./vendor/three/jsm/libs/draco/gltf/");
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);
+const texLoader = new THREE.TextureLoader();
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
@@ -296,6 +346,7 @@ function markLoaded() {
   markDirty(6);
   if (done >= pending) {
     loaderStatus.style.opacity = "0";
+    setTimeout(() => { loaderStatus.textContent = ""; }, 450);
     requestAnimationFrame(() => {
       heroPoster.classList.add("is-hidden");
     });
@@ -307,7 +358,7 @@ rgbeLoader.load("assets/env/garage_env.hdr", (hdrTex) => {
   hdrTex.mapping = THREE.EquirectangularReflectionMapping;
   const envRT = pmrem.fromEquirectangular(hdrTex);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 1.08;
+  scene.environmentIntensity = 0.56;
   hdrTex.dispose();
   markLoaded();
 }, undefined, () => markLoaded());
@@ -374,7 +425,7 @@ texLoader.load("assets/env/car_contact_ao.png", (aoTex) => {
   markLoaded();
 }, undefined, () => markLoaded());
 
-// 4. Merged Optimized Garage GLB (~11 draw calls instead of 141!)
+// 4. Merged Optimized Garage GLB (10 draw calls, 1K wall textures)
 gltfLoader.load("assets/models/garage_opt.glb", (gltf) => {
   gltf.scene.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
@@ -385,13 +436,14 @@ gltfLoader.load("assets/models/garage_opt.glb", (gltf) => {
       if (m.name === "Garage_Fluorescent_Tube") {
         m.color.setHex(0xfff0cc);
         m.emissive.setHex(0xffeed0);
-        m.emissiveIntensity = 3.5;
+        m.emissiveIntensity = 3.2;
       } else if (m.name === "Garage_Exit") {
-        m.emissiveIntensity = 2.4;
+        m.emissiveIntensity = 2.2;
       } else if (m.name === "Garage_TunnelRed") {
-        m.color.setHex(0xff200c);
-        m.emissive.setHex(0xff1406);
-        m.emissiveIntensity = 4.2;
+        m.color.setRGB(1.0, 0.0, 0.0);
+        m.emissive.setRGB(1.0, 0.0, 0.0);
+        m.emissiveIntensity = 2.4;
+        m.toneMapped = false;
       } else if (m.name === "Garage_Ceiling_Deck") {
         m.color.setRGB(0.010, 0.011, 0.010);
         m.roughness = 0.98;
@@ -401,8 +453,6 @@ gltfLoader.load("assets/models/garage_opt.glb", (gltf) => {
         m.color.setRGB(0.36, 0.37, 0.34);
         m.roughness = 0.94;
         m.envMapIntensity = 0.14;
-        if (m.map) m.map.anisotropy = maxAniso;
-        if (m.normalMap) m.normalMap.anisotropy = maxAniso;
       } else if (m.name === "Garage_LineWhite") {
         m.color.setRGB(0.60, 0.60, 0.57);
         m.roughness = 0.90;
@@ -418,10 +468,9 @@ gltfLoader.load("assets/models/garage_opt.glb", (gltf) => {
         m.metalness = 0.25;
         m.envMapIntensity = 0.30;
       }
-      if (m.name && m.name.includes("Fence")) {
-        m.side = THREE.DoubleSide;
-      }
+      if (m.name && m.name.includes("Fence")) m.side = THREE.DoubleSide;
       if (m.map) m.map.anisotropy = maxAniso;
+      if (m.normalMap) m.normalMap.anisotropy = maxAniso;
       m.needsUpdate = true;
     });
   });
@@ -432,7 +481,7 @@ gltfLoader.load("assets/models/garage_opt.glb", (gltf) => {
   markLoaded();
 });
 
-// 5. Optimized Koenigsegg Jesko GLB + refined clearcoat, dark vents & ruby taillights
+// 5. Optimized Koenigsegg Jesko GLB
 const flakeNormal = makeMicroFlakeNormal(256);
 gltfLoader.load("assets/models/jesko_opt.glb", (gltf) => {
   gltf.scene.traverse((obj) => {
@@ -444,41 +493,57 @@ gltfLoader.load("assets/models/jesko_opt.glb", (gltf) => {
       if (m.name === "L1Mtl") {
         return new THREE.MeshPhysicalMaterial({
           name: "L1Mtl",
-          color: new THREE.Color(0.50, 0.51, 0.50),
-          metalness: 0.60,
-          roughness: 0.28,
-          clearcoat: 0.88,
-          clearcoatRoughness: 0.095, // prevents micro-jagged specular sparkle on arches
+          color: new THREE.Color(0.42, 0.43, 0.43),
+          metalness: 0.48,
+          roughness: 0.34,
+          clearcoat: 0.56,
+          clearcoatRoughness: 0.13,
           normalMap: flakeNormal,
-          normalScale: new THREE.Vector2(0.035, 0.035),
-          envMapIntensity: 1.50,
+          normalScale: new THREE.Vector2(0.025, 0.025),
+          envMapIntensity: 0.72,
         });
       }
       if (m.name === "L3Mtl" || m.name === "Meshpart11Mtl") {
-        const baseEm = m.name === "L3Mtl" ? 4.4 : 2.6;
-        m.color.setRGB(0.88, 0.94, 1.0);
-        m.emissive.setRGB(0.92, 0.97, 1.0);
+        const baseEm = m.name === "L3Mtl" ? 3.2 : 2.2;
+        m.color.setRGB(0.92, 0.96, 1.0);
+        m.emissive.setRGB(0.90, 0.96, 1.0);
         m.emissiveIntensity = baseEm;
-        carLightMats.drl.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.03, 0.035, 0.04), onEm: baseEm });
-      } else if (m.name === "Rg1Mtl" || m.name === "L6Mtl") {
-        // Pure deep ruby crimson blade (zero orange/salmon tint)
-        const baseEm = 3.6;
-        m.color.setRGB(0.14, 0.002, 0.001);
-        m.emissive.setRGB(1.0, 0.008, 0.002);
+        m.toneMapped = false;
+        carLightMats.drl.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.04, 0.045, 0.05), onEm: baseEm });
+      } else if (m.name === "Rg1Mtl" || m.name === "L6Mtl" || m.name === "L5Mtl" || m.name === "L7Mtl") {
+        // Pure zero-green, zero-blue linear red -> REAL crimson taillight glow (zero salmon/coral!)
+        const isInner = m.name === "L5Mtl" || m.name === "L7Mtl";
+        const baseEm = isInner ? 1.55 : 0.98;
+        m.color.setRGB(0.18, 0.0, 0.0);
+        m.emissive.setRGB(1.0, 0.0, 0.0);
         m.emissiveIntensity = baseEm;
-        carLightMats.taillight.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.05, 0.003, 0.002), onEm: baseEm });
+        m.toneMapped = false;
+        carLightMats.taillight.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.06, 0.0, 0.0), onEm: baseEm });
       } else if (m.name === "Fg1Mtl") {
-        m.color.setRGB(0.045, 0.052, 0.052);
+        // Clear headlight lens cover
+        m.color.setRGB(0.08, 0.09, 0.10);
         m.transparent = true;
-        m.opacity = 0.58;
-        m.roughness = 0.06;
-        m.envMapIntensity = 1.35;
+        m.opacity = 0.14;
+        m.roughness = 0.04;
+        m.envMapIntensity = 0.70;
+      } else if (m.name === "G1Mtl") {
+        // Sleek factory-smoked windshield & cabin glass
+        m.color.setRGB(0.025, 0.030, 0.030);
+        m.transparent = true;
+        m.opacity = 0.64;
+        m.roughness = 0.05;
+        m.envMapIntensity = 0.90;
+      } else if (m.name === "Meshpart14Mtl") {
+        // Fixes flat white inner panel behind lower rear bumper vents!
+        m.color.setRGB(0.015, 0.016, 0.016);
+        m.roughness = 0.92;
+        m.metalness = 0.0;
+        m.envMapIntensity = 0.06;
       } else if (m.name === "Meshpart2Mtl") {
         m.color.setRGB(0.045, 0.048, 0.046);
         m.metalness = 0.45;
         m.roughness = 0.36;
       } else if (m.name === "Meshpart4Mtl") {
-        // Dark satin liquid chrome (fixes blown-out pale rear exhaust/bumper trim)
         m.color.setRGB(0.58, 0.60, 0.62);
         m.metalness = 0.95;
         m.roughness = 0.16;
@@ -489,7 +554,6 @@ gltfLoader.load("assets/models/jesko_opt.glb", (gltf) => {
         m.name === "Meshpart45Mtl" ||
         m.name === "Meshpart24Mtl"
       ) {
-        // Darken lower rear bumper vent/diffuser cutout meshes so they stop glowing pale grey
         m.color.multiplyScalar(0.28);
         m.roughness = 0.88;
         m.envMapIntensity = 0.18;
@@ -518,12 +582,14 @@ gltfLoader.load("assets/models/jesko_opt.glb", (gltf) => {
 });
 
 // ---------------------------------------------------------------------------
-// Full Free Orbit: Horizontal 360° + Vertical Elevation (0.22m .. 3.18m)
+// Orbit, Height, Zoom (Z/C), Lights (L), Reset Everything (X), Hamburger Menu
 // ---------------------------------------------------------------------------
 let targetProgress = 0;
 let currentProgress = 0;
 let targetCamY = BASE_CAM_Y;
 let currentCamY = BASE_CAM_Y;
+let targetRadius = BASE_RADIUS;
+let currentRadius = BASE_RADIUS;
 let dragOffset = 0;
 let lightsOn = true;
 let lightsTarget = 1;
@@ -558,16 +624,44 @@ function updateScrollTarget() {
   const p = THREE.MathUtils.clamp(window.scrollY / maxScroll, 0, 1);
   targetProgress = p + dragOffset;
   markDirty(4);
-  if (Math.abs(targetProgress) > 0.003 || Math.abs(targetCamY - BASE_CAM_Y) > 0.01) hideHint();
+  if (Math.abs(targetProgress) > 0.003 || Math.abs(targetCamY - BASE_CAM_Y) > 0.01 || Math.abs(targetRadius - BASE_RADIUS) > 0.02) {
+    hideHint();
+  }
 }
 
-function resetView() {
-  dragOffset = 0;
-  targetCamY = BASE_CAM_Y;
-  window.scrollTo({ top: 0, behavior: "smooth" });
-  targetProgress = 0;
+function setLights(nextOn) {
+  lightsOn = nextOn;
+  lightsTarget = nextOn ? 1 : 0;
+  lightsToggle.setAttribute("aria-pressed", String(nextOn));
+  lightsState.textContent = nextOn ? "ON" : "OFF";
+  document.body.classList.toggle("lights-off", !nextOn);
   markDirty(6);
 }
+
+function resetEverything() {
+  dragOffset = 0;
+  targetCamY = BASE_CAM_Y;
+  targetRadius = BASE_RADIUS;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  targetProgress = 0;
+  setLights(true);
+  markDirty(8);
+}
+
+function setMenuOpen(open) {
+  menuToggle.setAttribute("aria-expanded", String(open));
+  controlsDrawer.hidden = !open;
+}
+
+menuToggle.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setMenuOpen(controlsDrawer.hidden);
+});
+document.addEventListener("click", (e) => {
+  if (!controlsDrawer.hidden && !e.target.closest("#controlsDrawer") && !e.target.closest("#menuToggle")) {
+    setMenuOpen(false);
+  }
+});
 
 let isDragging = false;
 let dragStartX = 0;
@@ -576,7 +670,7 @@ let dragStartOffset = 0;
 let dragStartCamY = BASE_CAM_Y;
 
 stage.addEventListener("pointerdown", (e) => {
-  if (e.target.closest("button")) return;
+  if (e.target.closest("button") || e.target.closest("#controlsDrawer") || e.target.closest("a")) return;
   isDragging = true;
   dragStartX = e.clientX;
   dragStartY = e.clientY;
@@ -591,7 +685,6 @@ stage.addEventListener("pointermove", (e) => {
   const dx = e.clientX - dragStartX;
   const dy = e.clientY - dragStartY;
   dragOffset = dragStartOffset + dx / (window.innerWidth * 0.90);
-  // OrbitControls-style vertical drag: pull scene down to look from above, push up to skim low
   targetCamY = THREE.MathUtils.clamp(dragStartCamY + dy * 0.0052, MIN_CAM_Y, MAX_CAM_Y);
   updateScrollTarget();
   if (Math.hypot(dx, dy) > 6) hideHint();
@@ -605,7 +698,6 @@ function endDrag() {
 stage.addEventListener("pointerup", endDrag);
 stage.addEventListener("pointercancel", endDrag);
 
-// Shift + Wheel also moves camera vertically smoothly
 window.addEventListener("wheel", (e) => {
   if (e.shiftKey) {
     e.preventDefault();
@@ -615,30 +707,26 @@ window.addEventListener("wheel", (e) => {
   }
 }, { passive: false });
 
-function setLights(nextOn) {
-  lightsOn = nextOn;
-  lightsTarget = nextOn ? 1 : 0;
-  lightsToggle.setAttribute("aria-pressed", String(nextOn));
-  lightsState.textContent = nextOn ? "ON" : "OFF";
-  document.body.classList.toggle("lights-off", !nextOn);
-  markDirty(6);
-}
-
 lightsToggle.addEventListener("click", () => setLights(!lightsOn));
 
 const keysHeld = new Set();
 window.addEventListener("keydown", (e) => {
-  if (e.key === "l" || e.key === "L") {
+  const k = e.key.toLowerCase();
+  if (k === "escape" && !controlsDrawer.hidden) {
+    setMenuOpen(false);
+    return;
+  }
+  if (k === "l") {
     setLights(!lightsOn);
     return;
   }
-  if (e.key === "r" || e.key === "R") {
-    resetView();
+  if (k === "x") {
+    resetEverything();
     return;
   }
-  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "W", "s", "S", "a", "A", "d", "D"].includes(e.key)) {
-    if (e.key.startsWith("Arrow")) e.preventDefault();
-    keysHeld.add(e.key.toLowerCase());
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "s", "a", "d", "z", "c"].includes(k)) {
+    if (k.startsWith("arrow")) e.preventDefault();
+    keysHeld.add(k);
     hideHint();
     markDirty(4);
   }
@@ -664,13 +752,13 @@ window.addEventListener("resize", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Render Loop (60fps when active, 0% GPU when completely idle)
+// Render Loop (60fps when active, 0% GPU idle)
 // ---------------------------------------------------------------------------
 let lastTs = performance.now();
 function applyLights(a) {
-  hlLeft.intensity = 36 * a;
-  hlRight.intensity = 36 * a;
-  tailPt.intensity = 0.85 * a;
+  hlLeft.intensity = 44 * a;
+  hlRight.intensity = 44 * a;
+  tailPt.intensity = 0.72 * a;
   for (const item of beamMatList) {
     item.mat.opacity = item.baseOpacity * a;
   }
@@ -694,12 +782,14 @@ function animate(ts) {
   const dt = Math.min(0.05, (ts - lastTs) / 1000);
   lastTs = ts;
 
-  // Continuous smooth keyboard glide
   let kbMoved = false;
   if (keysHeld.has("arrowright") || keysHeld.has("d")) { dragOffset += 0.24 * dt; kbMoved = true; }
   if (keysHeld.has("arrowleft")  || keysHeld.has("a")) { dragOffset -= 0.24 * dt; kbMoved = true; }
   if (keysHeld.has("arrowup")    || keysHeld.has("w")) { targetCamY = THREE.MathUtils.clamp(targetCamY + 1.55 * dt, MIN_CAM_Y, MAX_CAM_Y); kbMoved = true; }
   if (keysHeld.has("arrowdown")  || keysHeld.has("s")) { targetCamY = THREE.MathUtils.clamp(targetCamY - 1.55 * dt, MIN_CAM_Y, MAX_CAM_Y); kbMoved = true; }
+  if (keysHeld.has("z")) { targetRadius = THREE.MathUtils.clamp(targetRadius - 4.2 * dt, MIN_RADIUS, MAX_RADIUS); kbMoved = true; }
+  if (keysHeld.has("c")) { targetRadius = THREE.MathUtils.clamp(targetRadius + 4.2 * dt, MIN_RADIUS, MAX_RADIUS); kbMoved = true; }
+
   if (kbMoved) {
     const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
     targetProgress = THREE.MathUtils.clamp(window.scrollY / maxScroll, 0, 1) + dragOffset;
@@ -708,31 +798,34 @@ function animate(ts) {
   const ease = 1 - Math.exp(-8.5 * dt);
   const dProg = targetProgress - currentProgress;
   const dY = targetCamY - currentCamY;
+  const dR = targetRadius - currentRadius;
   const dL = lightsTarget - lightsAlpha;
 
   const moving =
     kbMoved ||
     Math.abs(dProg) > 0.00008 ||
     Math.abs(dY) > 0.0008 ||
+    Math.abs(dR) > 0.002 ||
     Math.abs(dL) > 0.0015;
 
   if (!moving && dirtyFrames <= 0) return;
 
   currentProgress += dProg * ease;
   currentCamY += dY * ease;
+  currentRadius += dR * ease;
   lightsAlpha += dL * (1 - Math.exp(-10 * dt));
   if (Math.abs(targetProgress - currentProgress) <= 0.00008) currentProgress = targetProgress;
   if (Math.abs(targetCamY - currentCamY) <= 0.0008) currentCamY = targetCamY;
+  if (Math.abs(targetRadius - currentRadius) <= 0.002) currentRadius = targetRadius;
   if (Math.abs(lightsTarget - lightsAlpha) <= 0.0015) lightsAlpha = lightsTarget;
 
   const wrapped = ((currentProgress % 1) + 1) % 1;
   const ang = START_AZIMUTH + wrapped * Math.PI * 2;
   camera.position.set(
-    ORBIT_RADIUS * Math.cos(ang),
+    currentRadius * Math.cos(ang),
     currentCamY,
-    ORBIT_RADIUS * Math.sin(ang)
+    currentRadius * Math.sin(ang)
   );
-  // Look slightly higher when low near floor, slightly lower into cockpit when overhead
   const lookY = THREE.MathUtils.lerp(0.64, 0.56, (currentCamY - BASE_CAM_Y) / (MAX_CAM_Y - BASE_CAM_Y));
   ORBIT_TARGET.set(0.0, THREE.MathUtils.clamp(lookY, 0.48, 0.72), 0.0);
   camera.lookAt(ORBIT_TARGET);

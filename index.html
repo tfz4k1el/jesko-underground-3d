@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JESKO — B4 Underground · Real-Time 3D</title>
+  <title>JESKO — Real-Time 3D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=5" />
   <script type="importmap">
     {
       "imports": {
@@ -23,7 +23,7 @@
 
   <!-- Fixed full-viewport WebGL stage -->
   <main class="stage" id="stage">
-    <!-- Initial poster (02_r32_hero_front34_raw.png) fades out once live 3D finishes loading -->
+    <!-- Initial poster fades out once live 3D finishes loading -->
     <img
       id="heroPoster"
       class="hero-poster"
@@ -41,22 +41,17 @@
     <!-- Top-left minimal wordmark -->
     <header class="hud hud-tl">
       <div class="brand">JESKO</div>
-      <div class="brand-sub">B4 · UNDERGROUND</div>
     </header>
 
-    <!-- Top-right small text toggle button for live car lights -->
+    <!-- Top-right bare text toggle button (no dot, no underline) -->
     <div class="hud hud-tr">
       <button
         id="lightsToggle"
         class="lights-btn"
         type="button"
         aria-pressed="true"
-        title="Toggle car headlights and taillights (L)"
-      >
-        <span class="lights-label">LIGHTS</span>
-        <span class="lights-state" id="lightsState">ON</span>
-        <span class="lights-dot" aria-hidden="true"></span>
-      </button>
+        title="Toggle car lights (L)"
+      >LIGHTS <span id="lightsState">ON</span></button>
     </div>
 
     <!-- Bottom-left live azimuth + elevation readout -->
@@ -68,17 +63,50 @@
       <span class="angle-tag" id="viewLabel">FRONT 3/4</span>
     </aside>
 
-    <!-- Bottom-center minimal control cue (fades once interacting) -->
+    <!-- Bottom-center minimal cue (fades once interacting) -->
     <div class="hud hud-bc" id="scrollHint">
-      <span class="hint-text">SCROLL OR DRAG · ↑↓ HEIGHT · R RESET</span>
+      <span class="hint-text">SCROLL TO ORBIT</span>
       <span class="hint-line" aria-hidden="true"></span>
     </div>
 
-    <!-- Bottom-right discreet status + credit -->
-    <footer class="hud hud-br">
+    <!-- Bottom-right loading text (temporary) + small hamburger menu button -->
+    <div class="hud hud-br">
       <span class="loader-status" id="loaderStatus">LOADING 3D…</span>
-      <span class="credit-text">Jesko 3D: CC-BY-4.0 𝙎𝙍𝙏 𝙋𝙚𝙧𝙛𝙤𝙢𝙖𝙣𝙘𝙚™</span>
-    </footer>
+      <button
+        id="menuToggle"
+        class="menu-btn"
+        type="button"
+        aria-expanded="false"
+        aria-controls="controlsDrawer"
+        aria-label="Toggle controls and credits menu"
+      >
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+
+    <!-- Minimal controls & model credit drawer above bottom-right hamburger -->
+    <aside class="controls-drawer" id="controlsDrawer" hidden>
+      <div class="drawer-title">CONTROLS</div>
+      <ul class="drawer-list">
+        <li><span class="key-hint">SCROLL / ← → / A D</span><span>ORBIT</span></li>
+        <li><span class="key-hint">DRAG / ↑ ↓ / W S</span><span>HEIGHT</span></li>
+        <li><span class="key-hint">Z</span><span>ZOOM IN</span></li>
+        <li><span class="key-hint">C</span><span>ZOOM OUT</span></li>
+        <li><span class="key-hint">L</span><span>LIGHTS</span></li>
+        <li><span class="key-hint">X</span><span>RESET</span></li>
+      </ul>
+      <div class="drawer-divider" aria-hidden="true"></div>
+      <a
+        class="drawer-link"
+        href="https://sketchfab.com/3d-models/2020-konigsegg-jesko-646cd7fc40244e9ba9a62823556a4ad5"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        2020 Konigsegg Jesko — 𝙎𝙍𝙏 𝙋𝙚𝙧𝙛𝙤𝙢𝙖𝙣𝙘𝙚™ (CC-BY-4.0) ↗
+      </a>
+    </aside>
 
     <!-- Hairline bottom progress rail -->
     <div class="progress-rail" aria-hidden="true">
@@ -86,6 +114,6 @@
     </div>
   </main>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>
