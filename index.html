@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
   <script type="importmap">
     {
       "imports": {
@@ -63,15 +63,28 @@
       <span class="angle-tag" id="viewLabel">FRONT 3/4</span>
     </aside>
 
-    <!-- Bottom-center minimal cue (fades once interacting) -->
-    <div class="hud hud-bc" id="scrollHint">
+    <!-- Subtle loading scrim fading out with the progress bar -->
+    <div class="load-scrim" id="loadScrim" aria-hidden="true"></div>
+
+    <!-- Bottom-center minimal asset download + render progress bar (fades out once ready) -->
+    <div class="hud loading-bar-wrap" id="loadingBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Loading 3D scene">
+      <div class="loading-meta">
+        <span id="loadingLabel">DOWNLOADING</span>
+        <span id="loadingStats">0%</span>
+      </div>
+      <div class="loading-track">
+        <div class="loading-fill" id="loadingFill"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-center minimal cue (appears cleanly after loading, fades once interacting) -->
+    <div class="hud hud-bc is-hidden" id="scrollHint">
       <span class="hint-text">SCROLL TO ORBIT</span>
       <span class="hint-line" aria-hidden="true"></span>
     </div>
 
-    <!-- Bottom-right loading text (temporary) + small hamburger menu button -->
+    <!-- Bottom-right small hamburger menu button -->
     <div class="hud hud-br">
-      <span class="loader-status" id="loaderStatus">LOADING 3D…</span>
       <button
         id="menuToggle"
         class="menu-btn"
@@ -114,6 +127,6 @@
     </div>
   </main>
 
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

@@ -20,7 +20,11 @@ const angleReadout = document.getElementById("angleReadout");
 const elevReadout = document.getElementById("elevReadout");
 const viewLabel = document.getElementById("viewLabel");
 const scrollHint = document.getElementById("scrollHint");
-const loaderStatus = document.getElementById("loaderStatus");
+const loadScrim = document.getElementById("loadScrim");
+const loadingBar = document.getElementById("loadingBar");
+const loadingLabel = document.getElementById("loadingLabel");
+const loadingStats = document.getElementById("loadingStats");
+const loadingFill = document.getElementById("loadingFill");
 const progressFill = document.getElementById("progressFill");
 
 // ---------------------------------------------------------------------------
@@ -322,9 +326,10 @@ for (const side of [-1, 1]) {
 }
 
 // ---------------------------------------------------------------------------
-// Dirty-flag render helper (0% GPU idle, 60fps while moving)
+// Dirty-flag render helper + real byte-accurate asset & render progress
 // ---------------------------------------------------------------------------
 let dirtyFrames = 8;
+let sceneReady = false;
 const markDirty = (count = 3) => { if (count > dirtyFrames) dirtyFrames = count; };
 
 const rgbeLoader = new RGBELoader();
@@ -333,52 +338,142 @@ dracoLoader.setDecoderPath("./vendor/three/jsm/libs/draco/gltf/");
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);
 const texLoader = new THREE.TextureLoader();
+const fileLoader = new THREE.FileLoader();
+fileLoader.setResponseType("blob");
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
 
-let pending = 5;
-let done = 0;
-function markLoaded() {
-  done++;
-  const pct = Math.round((done / pending) * 100);
-  loaderStatus.textContent = done < pending ? `LOADING 3D… ${pct}%` : "";
-  markDirty(6);
-  if (done >= pending) {
-    loaderStatus.style.opacity = "0";
-    setTimeout(() => { loaderStatus.textContent = ""; }, 450);
-    requestAnimationFrame(() => {
-      heroPoster.classList.add("is-hidden");
-    });
+// Exact byte sizes of all 8 downloaded 3D assets (fallback when server omits Content-Length)
+const ASSET_BYTES = {
+  garage_env:   1669330,
+  floor_lm:      897524,
+  floor_albedo:  378111,
+  floor_normal:  406979,
+  floor_rough:   212873,
+  contact_ao:     22985,
+  garage_glb:   2608620,
+  jesko_glb:    5606276,
+};
+const TOTAL_BYTES = Object.values(ASSET_BYTES).reduce((a, b) => a + b, 0);
+const loadedMap = Object.fromEntries(Object.keys(ASSET_BYTES).map((k) => [k, 0]));
+const doneSet = new Set();
+let displayPct = 0;
+let targetPct = 0;
+let loadLabelText = "DOWNLOADING";
+
+function reportProgress(key, ev) {
+  const exp = ASSET_BYTES[key];
+  if (ev && ev.lengthComputable && ev.total > 0) {
+    loadedMap[key] = Math.min(exp, (ev.loaded / ev.total) * exp);
+  } else if (ev && typeof ev.loaded === "number") {
+    loadedMap[key] = Math.min(exp * 0.98, ev.loaded);
+  }
+  syncTargetPct();
+}
+
+function syncTargetPct() {
+  const sum = Object.values(loadedMap).reduce((a, b) => a + b, 0);
+  // Reserve 92%..100% strictly for shader compilation & clean warm-up render
+  targetPct = Math.min(92, (sum / TOTAL_BYTES) * 92);
+}
+
+function paintLoadingBar() {
+  if (sceneReady && displayPct >= 100) return;
+  const pctInt = Math.round(displayPct);
+  loadingFill.style.transform = `scaleX(${(displayPct / 100).toFixed(4)})`;
+  loadingBar.setAttribute("aria-valuenow", String(pctInt));
+  loadingLabel.textContent = loadLabelText;
+  if (loadLabelText === "DOWNLOADING") {
+    const mb = (Object.values(loadedMap).reduce((a, b) => a + b, 0) / (1024 * 1024)).toFixed(1);
+    const totalMb = (TOTAL_BYTES / (1024 * 1024)).toFixed(1);
+    loadingStats.textContent = `${pctInt}% · ${mb} / ${totalMb} MB`;
+  } else {
+    loadingStats.textContent = `${pctInt}%`;
   }
 }
 
-// 1. Cycles Equirectangular Reflection Probe
-rgbeLoader.load("assets/env/garage_env.hdr", (hdrTex) => {
-  hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-  const envRT = pmrem.fromEquirectangular(hdrTex);
-  scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.56;
-  hdrTex.dispose();
-  markLoaded();
-}, undefined, () => markLoaded());
+async function finishSceneReveal() {
+  // Compile shaders & warm up 2 full post-processed frames before revealing canvas
+  loadLabelText = "PREPARING SCENE";
+  targetPct = 96;
+  await new Promise((r) => requestAnimationFrame(r));
 
-// 2. Cycles Baked Floor Lightmap + Tiled Cracked PBR Floor
-const floorAlbedo = texLoader.load("assets/env/floor_albedo.jpg");
-const floorNormal = texLoader.load("assets/env/floor_normal.jpg");
-const floorRough  = texLoader.load("assets/env/floor_rough.jpg");
-floorAlbedo.colorSpace = THREE.SRGBColorSpace;
-for (const t of [floorAlbedo, floorNormal, floorRough]) {
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(16, 14);
-  t.anisotropy = maxAniso;
+  applyLights(lightsAlpha);
+  renderer.compile(scene, camera);
+  composer.render();
+  targetPct = 100;
+  await new Promise((r) => requestAnimationFrame(r));
+
+  composer.render();
+  displayPct = 100;
+  loadLabelText = "READY";
+  paintLoadingBar();
+  sceneReady = true;
+  markDirty(6);
+
+  setTimeout(() => {
+    loadingBar.classList.add("is-hidden");
+    loadScrim.classList.add("is-hidden");
+    heroPoster.classList.add("is-hidden");
+    if (!hasInteracted) {
+      scrollHint.classList.remove("is-hidden");
+    }
+  }, 160);
 }
 
+function markLoaded(key) {
+  loadedMap[key] = ASSET_BYTES[key];
+  doneSet.add(key);
+  syncTargetPct();
+  markDirty(4);
+  if (doneSet.size >= Object.keys(ASSET_BYTES).length) {
+    finishSceneReveal();
+  }
+}
+
+function loadTextureWithProgress(key, url, onReady) {
+  fileLoader.load(
+    url,
+    (blob) => {
+      const objUrl = URL.createObjectURL(blob);
+      texLoader.load(
+        objUrl,
+        (tex) => {
+          URL.revokeObjectURL(objUrl);
+          onReady(tex);
+          markLoaded(key);
+        },
+        undefined,
+        () => {
+          URL.revokeObjectURL(objUrl);
+          markLoaded(key);
+        }
+      );
+    },
+    (ev) => reportProgress(key, ev),
+    () => markLoaded(key)
+  );
+}
+
+// 1. Cycles Equirectangular Reflection Probe
+rgbeLoader.load(
+  "assets/env/garage_env.hdr",
+  (hdrTex) => {
+    hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+    const envRT = pmrem.fromEquirectangular(hdrTex);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.56;
+    hdrTex.dispose();
+    markLoaded("garage_env");
+  },
+  (ev) => reportProgress("garage_env", ev),
+  () => markLoaded("garage_env")
+);
+
+// 2. Cycles Baked Floor Lightmap + Tiled Cracked PBR Floor
 const floorMat = new THREE.MeshStandardMaterial({
-  map: floorAlbedo,
-  normalMap: floorNormal,
   normalScale: new THREE.Vector2(1.3, 1.3),
-  roughnessMap: floorRough,
   roughness: 1.0,
   metalness: 0.0,
   envMapIntensity: 0.20,
@@ -393,19 +488,46 @@ floorMesh.matrixAutoUpdate = false;
 floorMesh.updateMatrix();
 scene.add(floorMesh);
 
-rgbeLoader.load("assets/env/floor_lightmap.hdr", (lmTex) => {
-  lmTex.flipY = true;
-  lmTex.channel = 1;
-  lmTex.minFilter = THREE.LinearFilter;
-  lmTex.magFilter = THREE.LinearFilter;
-  floorMat.lightMap = lmTex;
-  floorMat.lightMapIntensity = 1.08;
+const configureFloorTile = (t) => {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(16, 14);
+  t.anisotropy = maxAniso;
+};
+loadTextureWithProgress("floor_albedo", "assets/env/floor_albedo.jpg", (t) => {
+  t.colorSpace = THREE.SRGBColorSpace;
+  configureFloorTile(t);
+  floorMat.map = t;
   floorMat.needsUpdate = true;
-  markLoaded();
-}, undefined, () => markLoaded());
+});
+loadTextureWithProgress("floor_normal", "assets/env/floor_normal.jpg", (t) => {
+  configureFloorTile(t);
+  floorMat.normalMap = t;
+  floorMat.needsUpdate = true;
+});
+loadTextureWithProgress("floor_rough", "assets/env/floor_rough.jpg", (t) => {
+  configureFloorTile(t);
+  floorMat.roughnessMap = t;
+  floorMat.needsUpdate = true;
+});
+
+rgbeLoader.load(
+  "assets/env/floor_lightmap.hdr",
+  (lmTex) => {
+    lmTex.flipY = true;
+    lmTex.channel = 1;
+    lmTex.minFilter = THREE.LinearFilter;
+    lmTex.magFilter = THREE.LinearFilter;
+    floorMat.lightMap = lmTex;
+    floorMat.lightMapIntensity = 1.08;
+    floorMat.needsUpdate = true;
+    markLoaded("floor_lm");
+  },
+  (ev) => reportProgress("floor_lm", ev),
+  () => markLoaded("floor_lm")
+);
 
 // 3. Soft Cycles Underbody Contact AO Plane
-texLoader.load("assets/env/car_contact_ao.png", (aoTex) => {
+loadTextureWithProgress("contact_ao", "assets/env/car_contact_ao.png", (aoTex) => {
   aoTex.colorSpace = THREE.SRGBColorSpace;
   const aoMat = new THREE.MeshBasicMaterial({
     map: aoTex,
@@ -422,164 +544,169 @@ texLoader.load("assets/env/car_contact_ao.png", (aoTex) => {
   aoMesh.matrixAutoUpdate = false;
   aoMesh.updateMatrix();
   scene.add(aoMesh);
-  markLoaded();
-}, undefined, () => markLoaded());
+});
 
 // 4. Merged Optimized Garage GLB (10 draw calls, 1K wall textures)
-gltfLoader.load("assets/models/garage_opt.glb", (gltf) => {
-  gltf.scene.traverse((obj) => {
-    if (!obj.isMesh || !obj.material) return;
-    obj.matrixAutoUpdate = false;
-    obj.updateMatrix();
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    mats.forEach((m) => {
-      if (m.name === "Garage_Fluorescent_Tube") {
-        m.color.setHex(0xfff0cc);
-        m.emissive.setHex(0xffeed0);
-        m.emissiveIntensity = 3.2;
-      } else if (m.name === "Garage_Exit") {
-        m.emissiveIntensity = 2.2;
-      } else if (m.name === "Garage_TunnelRed") {
-        m.color.setRGB(1.0, 0.0, 0.0);
-        m.emissive.setRGB(1.0, 0.0, 0.0);
-        m.emissiveIntensity = 2.4;
-        m.toneMapped = false;
-      } else if (m.name === "Garage_Ceiling_Deck") {
-        m.color.setRGB(0.010, 0.011, 0.010);
-        m.roughness = 0.98;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.04;
-      } else if (m.name === "Garage_ConcreteWall") {
-        m.color.setRGB(0.36, 0.37, 0.34);
-        m.roughness = 0.94;
-        m.envMapIntensity = 0.14;
-      } else if (m.name === "Garage_LineWhite") {
-        m.color.setRGB(0.60, 0.60, 0.57);
-        m.roughness = 0.90;
-        m.envMapIntensity = 0.12;
-        obj.renderOrder = 2;
-      } else if (m.name === "Garage_SafetyYellow") {
-        m.color.setRGB(0.54, 0.41, 0.065);
-        m.roughness = 0.78;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.16;
-      } else if (m.name === "Garage_Shutter") {
-        m.roughness = 0.68;
-        m.metalness = 0.25;
-        m.envMapIntensity = 0.30;
-      }
-      if (m.name && m.name.includes("Fence")) m.side = THREE.DoubleSide;
-      if (m.map) m.map.anisotropy = maxAniso;
-      if (m.normalMap) m.normalMap.anisotropy = maxAniso;
-      m.needsUpdate = true;
+gltfLoader.load(
+  "assets/models/garage_opt.glb",
+  (gltf) => {
+    gltf.scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (m.name === "Garage_Fluorescent_Tube") {
+          m.color.setHex(0xfff0cc);
+          m.emissive.setHex(0xffeed0);
+          m.emissiveIntensity = 3.2;
+        } else if (m.name === "Garage_Exit") {
+          m.emissiveIntensity = 2.2;
+        } else if (m.name === "Garage_TunnelRed") {
+          m.color.setRGB(1.0, 0.0, 0.0);
+          m.emissive.setRGB(1.0, 0.0, 0.0);
+          m.emissiveIntensity = 2.4;
+          m.toneMapped = false;
+        } else if (m.name === "Garage_Ceiling_Deck") {
+          m.color.setRGB(0.010, 0.011, 0.010);
+          m.roughness = 0.98;
+          m.metalness = 0.0;
+          m.envMapIntensity = 0.04;
+        } else if (m.name === "Garage_ConcreteWall") {
+          m.color.setRGB(0.36, 0.37, 0.34);
+          m.roughness = 0.94;
+          m.envMapIntensity = 0.14;
+        } else if (m.name === "Garage_LineWhite") {
+          m.color.setRGB(0.60, 0.60, 0.57);
+          m.roughness = 0.90;
+          m.envMapIntensity = 0.12;
+          obj.renderOrder = 2;
+        } else if (m.name === "Garage_SafetyYellow") {
+          m.color.setRGB(0.54, 0.41, 0.065);
+          m.roughness = 0.78;
+          m.metalness = 0.0;
+          m.envMapIntensity = 0.16;
+        } else if (m.name === "Garage_Shutter") {
+          m.roughness = 0.68;
+          m.metalness = 0.25;
+          m.envMapIntensity = 0.30;
+        }
+        if (m.name && m.name.includes("Fence")) m.side = THREE.DoubleSide;
+        if (m.map) m.map.anisotropy = maxAniso;
+        if (m.normalMap) m.normalMap.anisotropy = maxAniso;
+        m.needsUpdate = true;
+      });
     });
-  });
-  scene.add(gltf.scene);
-  markLoaded();
-}, undefined, (e) => {
-  console.error("Garage load failed", e);
-  markLoaded();
-});
+    scene.add(gltf.scene);
+    markLoaded("garage_glb");
+  },
+  (ev) => reportProgress("garage_glb", ev),
+  (e) => {
+    console.error("Garage load failed", e);
+    markLoaded("garage_glb");
+  }
+);
 
 // 5. Optimized Koenigsegg Jesko GLB
 const flakeNormal = makeMicroFlakeNormal(256);
-gltfLoader.load("assets/models/jesko_opt.glb", (gltf) => {
-  gltf.scene.traverse((obj) => {
-    if (!obj.isMesh || !obj.material) return;
-    obj.matrixAutoUpdate = false;
-    obj.updateMatrix();
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    const upgraded = mats.map((m) => {
-      if (m.name === "L1Mtl") {
-        return new THREE.MeshPhysicalMaterial({
-          name: "L1Mtl",
-          color: new THREE.Color(0.42, 0.43, 0.43),
-          metalness: 0.48,
-          roughness: 0.34,
-          clearcoat: 0.56,
-          clearcoatRoughness: 0.13,
-          normalMap: flakeNormal,
-          normalScale: new THREE.Vector2(0.025, 0.025),
-          envMapIntensity: 0.72,
-        });
-      }
-      if (m.name === "L3Mtl" || m.name === "Meshpart11Mtl") {
-        const baseEm = m.name === "L3Mtl" ? 3.2 : 2.2;
-        m.color.setRGB(0.92, 0.96, 1.0);
-        m.emissive.setRGB(0.90, 0.96, 1.0);
-        m.emissiveIntensity = baseEm;
-        m.toneMapped = false;
-        carLightMats.drl.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.04, 0.045, 0.05), onEm: baseEm });
-      } else if (m.name === "Rg1Mtl" || m.name === "L6Mtl" || m.name === "L5Mtl" || m.name === "L7Mtl") {
-        // Pure zero-green, zero-blue linear red -> REAL crimson taillight glow (zero salmon/coral!)
-        const isInner = m.name === "L5Mtl" || m.name === "L7Mtl";
-        const baseEm = isInner ? 1.55 : 0.98;
-        m.color.setRGB(0.18, 0.0, 0.0);
-        m.emissive.setRGB(1.0, 0.0, 0.0);
-        m.emissiveIntensity = baseEm;
-        m.toneMapped = false;
-        carLightMats.taillight.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.06, 0.0, 0.0), onEm: baseEm });
-      } else if (m.name === "Fg1Mtl") {
-        // Clear headlight lens cover
-        m.color.setRGB(0.08, 0.09, 0.10);
-        m.transparent = true;
-        m.opacity = 0.14;
-        m.roughness = 0.04;
-        m.envMapIntensity = 0.70;
-      } else if (m.name === "G1Mtl") {
-        // Sleek factory-smoked windshield & cabin glass
-        m.color.setRGB(0.025, 0.030, 0.030);
-        m.transparent = true;
-        m.opacity = 0.64;
-        m.roughness = 0.05;
-        m.envMapIntensity = 0.90;
-      } else if (m.name === "Meshpart14Mtl") {
-        // Fixes flat white inner panel behind lower rear bumper vents!
-        m.color.setRGB(0.015, 0.016, 0.016);
-        m.roughness = 0.92;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.06;
-      } else if (m.name === "Meshpart2Mtl") {
-        m.color.setRGB(0.045, 0.048, 0.046);
-        m.metalness = 0.45;
-        m.roughness = 0.36;
-      } else if (m.name === "Meshpart4Mtl") {
-        m.color.setRGB(0.58, 0.60, 0.62);
-        m.metalness = 0.95;
-        m.roughness = 0.16;
-        m.envMapIntensity = 0.85;
-      } else if (
-        m.name === "Meshpart20Mtl" ||
-        m.name === "Meshpart42Mtl" ||
-        m.name === "Meshpart45Mtl" ||
-        m.name === "Meshpart24Mtl"
-      ) {
-        m.color.multiplyScalar(0.28);
-        m.roughness = 0.88;
-        m.envMapIntensity = 0.18;
-      } else if (m.name === "Jesko_CarbonWeave") {
-        m.color.setRGB(0.12, 0.125, 0.13);
-        m.roughness = 0.30;
-        m.metalness = 0.24;
-        m.envMapIntensity = 0.92;
-      } else if (m.name === "Meshpart1Mtl.001") {
-        m.roughness = 0.72;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.32;
-      } else {
-        m.envMapIntensity = Math.min(m.envMapIntensity || 1.0, 1.05);
-      }
-      if (m.map) m.map.anisotropy = maxAniso;
-      return m;
+gltfLoader.load(
+  "assets/models/jesko_opt.glb",
+  (gltf) => {
+    gltf.scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const upgraded = mats.map((m) => {
+        if (m.name === "L1Mtl") {
+          return new THREE.MeshPhysicalMaterial({
+            name: "L1Mtl",
+            color: new THREE.Color(0.42, 0.43, 0.43),
+            metalness: 0.48,
+            roughness: 0.34,
+            clearcoat: 0.56,
+            clearcoatRoughness: 0.13,
+            normalMap: flakeNormal,
+            normalScale: new THREE.Vector2(0.025, 0.025),
+            envMapIntensity: 0.72,
+          });
+        }
+        if (m.name === "L3Mtl" || m.name === "Meshpart11Mtl") {
+          const baseEm = m.name === "L3Mtl" ? 3.2 : 2.2;
+          m.color.setRGB(0.92, 0.96, 1.0);
+          m.emissive.setRGB(0.90, 0.96, 1.0);
+          m.emissiveIntensity = baseEm;
+          m.toneMapped = false;
+          carLightMats.drl.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.04, 0.045, 0.05), onEm: baseEm });
+        } else if (m.name === "Rg1Mtl" || m.name === "L6Mtl" || m.name === "L5Mtl" || m.name === "L7Mtl") {
+          const isInner = m.name === "L5Mtl" || m.name === "L7Mtl";
+          const baseEm = isInner ? 1.55 : 0.98;
+          m.color.setRGB(0.18, 0.0, 0.0);
+          m.emissive.setRGB(1.0, 0.0, 0.0);
+          m.emissiveIntensity = baseEm;
+          m.toneMapped = false;
+          carLightMats.taillight.push({ mat: m, onColor: m.color.clone(), offColor: new THREE.Color(0.06, 0.0, 0.0), onEm: baseEm });
+        } else if (m.name === "Fg1Mtl") {
+          m.color.setRGB(0.08, 0.09, 0.10);
+          m.transparent = true;
+          m.opacity = 0.14;
+          m.roughness = 0.04;
+          m.envMapIntensity = 0.70;
+        } else if (m.name === "G1Mtl") {
+          m.color.setRGB(0.025, 0.030, 0.030);
+          m.transparent = true;
+          m.opacity = 0.64;
+          m.roughness = 0.05;
+          m.envMapIntensity = 0.90;
+        } else if (m.name === "Meshpart14Mtl") {
+          m.color.setRGB(0.015, 0.016, 0.016);
+          m.roughness = 0.92;
+          m.metalness = 0.0;
+          m.envMapIntensity = 0.06;
+        } else if (m.name === "Meshpart2Mtl") {
+          m.color.setRGB(0.045, 0.048, 0.046);
+          m.metalness = 0.45;
+          m.roughness = 0.36;
+        } else if (m.name === "Meshpart4Mtl") {
+          m.color.setRGB(0.58, 0.60, 0.62);
+          m.metalness = 0.95;
+          m.roughness = 0.16;
+          m.envMapIntensity = 0.85;
+        } else if (
+          m.name === "Meshpart20Mtl" ||
+          m.name === "Meshpart42Mtl" ||
+          m.name === "Meshpart45Mtl" ||
+          m.name === "Meshpart24Mtl"
+        ) {
+          m.color.multiplyScalar(0.28);
+          m.roughness = 0.88;
+          m.envMapIntensity = 0.18;
+        } else if (m.name === "Jesko_CarbonWeave") {
+          m.color.setRGB(0.12, 0.125, 0.13);
+          m.roughness = 0.30;
+          m.metalness = 0.24;
+          m.envMapIntensity = 0.92;
+        } else if (m.name === "Meshpart1Mtl.001") {
+          m.roughness = 0.72;
+          m.metalness = 0.0;
+          m.envMapIntensity = 0.32;
+        } else {
+          m.envMapIntensity = Math.min(m.envMapIntensity || 1.0, 1.05);
+        }
+        if (m.map) m.map.anisotropy = maxAniso;
+        return m;
+      });
+      obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
     });
-    obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
-  });
-  scene.add(gltf.scene);
-  markLoaded();
-}, undefined, (e) => {
-  console.error("Jesko load failed", e);
-  markLoaded();
-});
+    scene.add(gltf.scene);
+    markLoaded("jesko_glb");
+  },
+  (ev) => reportProgress("jesko_glb", ev),
+  (e) => {
+    console.error("Jesko load failed", e);
+    markLoaded("jesko_glb");
+  }
+);
 
 // ---------------------------------------------------------------------------
 // Orbit, Height, Zoom (Z/C), Lights (L), Reset Everything (X), Hamburger Menu
@@ -781,6 +908,14 @@ function animate(ts) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, (ts - lastTs) / 1000);
   lastTs = ts;
+
+  // Smoothly animate the minimal download/prepare bar while loading
+  if (!sceneReady) {
+    displayPct += (targetPct - displayPct) * (1 - Math.exp(-10 * dt));
+    if (Math.abs(targetPct - displayPct) < 0.15) displayPct = targetPct;
+    paintLoadingBar();
+    return;
+  }
 
   let kbMoved = false;
   if (keysHeld.has("arrowright") || keysHeld.has("d")) { dragOffset += 0.24 * dt; kbMoved = true; }
