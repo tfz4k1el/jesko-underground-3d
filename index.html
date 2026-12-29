@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
   <script type="importmap">
     {
       "imports": {
@@ -23,15 +23,6 @@
 
   <!-- Fixed full-viewport WebGL stage -->
   <main class="stage" id="stage">
-    <!-- Initial poster fades out once live 3D finishes loading -->
-    <img
-      id="heroPoster"
-      class="hero-poster"
-      src="assets/02_r32_hero_front34_raw.png"
-      alt="Koenigsegg Jesko parked in an underground concrete garage"
-      draggable="false"
-    />
-
     <!-- Native HiDPI real-time Three.js canvas -->
     <canvas id="sceneCanvas" class="scene-canvas" aria-label="Interactive 3D Koenigsegg Jesko in underground garage"></canvas>
 
@@ -63,10 +54,10 @@
       <span class="angle-tag" id="viewLabel">FRONT 3/4</span>
     </aside>
 
-    <!-- Subtle loading scrim fading out with the progress bar -->
-    <div class="load-scrim" id="loadScrim" aria-hidden="true"></div>
+    <!-- Solid black loading screen fading straight into the live 3D scene -->
+    <div class="load-screen" id="loadScreen" aria-hidden="true"></div>
 
-    <!-- Bottom-center minimal asset download + render progress bar (fades out once ready) -->
+    <!-- Centered minimal asset download + render progress bar -->
     <div class="hud loading-bar-wrap" id="loadingBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Loading 3D scene">
       <div class="loading-meta">
         <span id="loadingLabel">DOWNLOADING</span>
@@ -127,6 +118,6 @@
     </div>
   </main>
 
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

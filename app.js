@@ -11,7 +11,6 @@ import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 
 const stage = document.getElementById("stage");
 const canvas = document.getElementById("sceneCanvas");
-const heroPoster = document.getElementById("heroPoster");
 const lightsToggle = document.getElementById("lightsToggle");
 const lightsState = document.getElementById("lightsState");
 const menuToggle = document.getElementById("menuToggle");
@@ -20,7 +19,7 @@ const angleReadout = document.getElementById("angleReadout");
 const elevReadout = document.getElementById("elevReadout");
 const viewLabel = document.getElementById("viewLabel");
 const scrollHint = document.getElementById("scrollHint");
-const loadScrim = document.getElementById("loadScrim");
+const loadScreen = document.getElementById("loadScreen");
 const loadingBar = document.getElementById("loadingBar");
 const loadingLabel = document.getElementById("loadingLabel");
 const loadingStats = document.getElementById("loadingStats");
@@ -414,8 +413,7 @@ async function finishSceneReveal() {
 
   setTimeout(() => {
     loadingBar.classList.add("is-hidden");
-    loadScrim.classList.add("is-hidden");
-    heroPoster.classList.add("is-hidden");
+    loadScreen.classList.add("is-hidden");
     if (!hasInteracted) {
       scrollHint.classList.remove("is-hidden");
     }

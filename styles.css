@@ -54,28 +54,12 @@ body {
   cursor: grabbing;
 }
 
-.hero-poster,
 .scene-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.hero-poster {
-  object-fit: cover;
-  object-position: center 54%;
-  z-index: 2;
-  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
-}
-
-.hero-poster.is-hidden {
-  opacity: 0;
-}
-
-.scene-canvas {
   z-index: 1;
 }
 
@@ -188,34 +172,34 @@ body {
   color: var(--fg-muted);
 }
 
-.load-scrim {
+.load-screen {
   position: fixed;
   inset: 0;
-  z-index: 4;
+  z-index: 12;
+  background: var(--bg);
   pointer-events: none;
-  background: linear-gradient(to top, rgba(7, 8, 7, 0.56) 0%, transparent 34%);
-  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.load-scrim.is-hidden {
+.load-screen.is-hidden {
   opacity: 0;
 }
 
 .loading-bar-wrap {
-  bottom: clamp(28px, 5vh, 46px);
+  z-index: 13;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   width: min(260px, 62vw);
   display: flex;
   flex-direction: column;
   gap: 9px;
   font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace;
-  transition: opacity 0.48s ease, transform 0.48s ease;
+  transition: opacity 0.42s ease;
 }
 
 .loading-bar-wrap.is-hidden {
   opacity: 0;
-  transform: translate(-50%, 6px);
 }
 
 .loading-meta {
@@ -436,13 +420,6 @@ body.lights-off .progress-fill {
 
 @media (max-width: 680px) {
   .hud-bc { bottom: 58px; }
-}
-
-@media (max-aspect-ratio: 105/100) {
-  .hero-poster {
-    object-fit: contain;
-    object-position: center center;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
